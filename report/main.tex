@@ -1,0 +1,289 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{hyperref}
+\usepackage{cite}
+\usepackage{xcolor}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black,
+}
+
+\begin{document}
+
+\title{Exact Diagonalization of the Anyon--Hubbard Model\\in the Hard--Core Limit with Qiskit Circuit Mapping}
+\author{Application for Summer Internship at DIPC\\under Tobias Grass}
+\date{March 2026}
+\maketitle
+
+% ===================================================================
+\section{Introduction}
+% ===================================================================
+
+My background is in mechanical engineering, but over the past year I have
+been teaching myself quantum computing and quantum simulation through online
+courses and textbooks.
+While working through introductory material on quantum information, I came
+across the concept of anyons, particles in two dimensions that are neither
+bosons nor fermions but something in between~\cite{leinaas1977, wilczek1982}. The idea that particle exchange could
+produce a phase factor other than $+1$ or $-1$ surprised me, and I wanted to
+understand how such exotic statistics could be studied on near--term quantum
+hardware.
+
+Reading further, I found the work of Keilmann et al.~\cite{keilmann2011}, who showed
+that anyonic exchange in one dimension can be absorbed into the hopping
+amplitudes of a bosonic lattice model through a fractional Jordan--Wigner
+transformation. The resulting Hamiltonian, known as the anyon--Hubbard model,
+features hopping phases that depend on how many particles sit on neighboring
+sites, controlled by the statistical angle~$\theta$. In the hard--core limit,
+where each lattice site can hold at most one particle, the model reduces to a
+chain of qubits. That connection to qubits is what made the problem feel
+approachable to me, since I could think of each site as just a two--level
+system.
+
+The paper by Grass et al.~\cite{grass2015} then caught my attention. It shows
+that a hard--core boson chain with nearest--neighbor and next--nearest--neighbor
+complex hopping maps to a triangular ladder threaded by synthetic magnetic
+flux, and the spectrum reproduces Hofstadter's
+butterfly~\cite{hofstadter1976}. When I saw the DIPC internship listing for
+``Anyon statistics with qubits'' supervised by Tobias Grass, the overlap with
+what I had been reading was hard to ignore. So I decided to build a small
+numerical project around these ideas.
+
+The result is a Python package ({\tt anyon\_qubit\_ed}) that implements exact
+diagonalization of hard--core boson chains from scratch using NumPy and SciPy,
+reproduces the butterfly spectrum from~\cite{grass2015}, and maps the model
+Hamiltonian to qubit circuits using Qiskit~\cite{qiskit2024}. It only handles
+small system sizes and a few observables, but writing it forced me to actually
+work through the physics rather than just read about it.
+
+% ===================================================================
+\section{Model}
+% ===================================================================
+
+\subsection{The anyon--Hubbard model in one dimension}
+
+The anyon--Hubbard model~\cite{keilmann2011} describes particles on a
+one--dimensional lattice with anyonic exchange statistics. A fractional
+Jordan--Wigner transformation~\cite{jordan1928} maps the anyonic operators onto
+standard bosonic operators according to
+\begin{equation}
+  a_j = \exp\!\Bigl(i\theta \sum_{l < j} n_l\Bigr)\, b_j,
+\end{equation}
+where $b_j$ and $b_j^\dagger$ satisfy bosonic commutation
+relations and $n_l = b_l^\dagger b_l$ is the number operator at site $l$. In
+terms of the bosonic operators, the Hamiltonian becomes
+\begin{equation}
+  H = -t \sum_j \bigl(b_j^\dagger\, e^{i\theta\, n_j}\, b_{j+1} + \text{h.c.}\bigr)
+    + \frac{U}{2}\sum_j n_j(n_j - 1).
+  \label{eq:ahm}
+\end{equation}
+The statistical angle $\theta$ enters as a phase on the hopping that depends
+on the occupation of the site the particle hops from. At $\theta = 0$ this is
+the ordinary Bose--Hubbard model, and at $\theta = \pi$ it reduces to free
+fermions in the hard--core limit with open boundaries.
+
+\subsection{Hard--core limit and qubit mapping}
+
+In the hard--core limit, each site can hold at most one particle
+($n_j \in \{0, 1\}$), which is the same as a qubit at each site. The on--site
+interaction in Eq.~\eqref{eq:ahm} vanishes since
+$n_j(n_j - 1) = 0$ when $n_j$ can only be~$0$ or~$1$.
+
+One thing that confused me for a while is that for nearest--neighbor hopping,
+the phase factor $e^{i\theta n_j}$ turns out to be trivial. I initially
+expected the statistical angle to change the spectrum even with only
+nearest--neighbor hops, and spent some time debugging my code before realizing
+the issue was with my understanding, not the implementation. The source site
+must be occupied for a hop to occur, so $n_j = 1$ always, and the phase is
+just a uniform $e^{i\theta}$ on every bond. For purely nearest--neighbor models,
+the statistical angle does not affect the energy spectrum at all.
+
+Things get more interesting when next--nearest--neighbor hopping is included. A
+particle hopping from site $j$ to site $j+2$ accumulates the phase
+$e^{i\theta(n_j + n_{j+1})}$, and now the occupation of the intermediate site
+$j+1$ matters. If $n_{j+1} = 1$ the particle picks up an extra $e^{i\theta}$
+compared to the $n_{j+1} = 0$ case. This extra phase actually affects the
+physics and is not just a choice of convention, which is what makes the
+next--nearest--neighbor case interesting.
+
+\subsection{Triangular ladder and synthetic flux}
+
+Grass et al.~\cite{grass2015} studied the more general Hamiltonian
+\begin{equation}
+  H = -t_1 \sum_j \bigl(e^{i\varphi_1}\, S_j^+ S_{j+1}^- + \text{h.c.}\bigr)
+    - t_2 \sum_j \bigl(e^{i\varphi_2}\, S_j^+ S_{j+2}^- + \text{h.c.}\bigr),
+  \label{eq:grass}
+\end{equation}
+where $S_j^+$ and $S_j^-$ are the hard--core boson raising and lowering
+operators. The key observation is that if you draw both the nearest--neighbor
+and next--nearest--neighbor links, the chain looks like a triangular ladder.
+Each triangular plaquette is threaded by an effective magnetic flux
+\begin{equation}
+  \Phi = 2\varphi_1 - \varphi_2.
+  \label{eq:flux}
+\end{equation}
+This is the model I focus on for the butterfly spectrum. The project also
+implements the occupation--dependent anyon--Hubbard variant of
+Eq.~\eqref{eq:ahm} in the hard--core limit.
+
+% ===================================================================
+\section{Methods}
+% ===================================================================
+
+\subsection{Exact diagonalization}
+
+The Hilbert space for $N$ hard--core bosons on $L$ sites is spanned by the
+$\binom{L}{N}$ Fock states in which exactly $N$ of the $L$ sites are occupied.
+I encode each basis state as a binary integer whose set bits mark the occupied
+sites. The Hamiltonian is assembled as a sparse matrix (in CSR format) by
+looping over all basis states and, for each hopping bond, checking whether the
+source site is occupied and the target site is empty. If so, the code flips the
+appropriate bits, looks up the index of the resulting state, and inserts the
+matrix element with the correct phase factor. Getting the phase conventions
+right took some trial and error; I kept getting sign flips until I was more
+careful about which site is the source and which is the target in each hopping
+term. Full diagonalization is done with
+{\tt numpy.linalg.eigvalsh} for small systems and partial diagonalization
+with {\tt scipy.sparse.linalg.eigsh} when only a few eigenvalues are needed.
+
+From the ground state wavefunction I compute the one--body density matrix
+$\rho_{ij} = \langle b_i^\dagger b_j \rangle$, the momentum distribution
+$n(k)$ (Fourier transform of $\rho_{ij}$), and the von Neumann entanglement
+entropy for a bipartition of the chain into two halves.
+
+\subsection{Qiskit circuit mapping}
+
+Since each site of the chain is a qubit, the model maps directly onto a qubit
+register. Following a standard decomposition (which I worked out by expanding
+the raising and lowering operators in terms of Pauli matrices), the hopping on
+a single bond $(j, j+d)$ with phase $\varphi$ can be written as
+\begin{equation}
+  b_j^\dagger b_{j+d} + \text{h.c.}
+  = \tfrac{1}{2}\bigl(\cos\varphi\,(X_j X_{j+d} + Y_j Y_{j+d})
+    + \sin\varphi\,(Y_j X_{j+d} - X_j Y_{j+d})\bigr),
+\end{equation}
+where $X_j$, $Y_j$ are Pauli operators on qubit $j$. I construct the full
+Hamiltonian as a Qiskit {\tt SparsePauliOp} and then approximate the time
+evolution $e^{-iHt}$ using a second--order Suzuki--Trotter
+decomposition~\cite{suzuki1991}, implemented through Qiskit's
+{\tt PauliEvolutionGate}. The Trotter circuit can then be compared against
+exact time evolution computed via matrix exponentiation.
+
+% ===================================================================
+\section{Results}
+% ===================================================================
+
+\subsection{Hofstadter butterfly}
+
+Figure~\ref{fig:butterfly} shows the full energy spectrum of the Hamiltonian in
+Eq.~\eqref{eq:grass} as a function of the synthetic flux $\Phi$ for $L = 10$
+sites at half filling ($N = 5$) with $t_2/t_1 = 0.5$ and open boundary
+conditions. The flux is varied by setting $\varphi_1 = \Phi / 2$ and
+$\varphi_2 = 0$, so that the flux per plaquette equals $\Phi$ via
+Eq.~\eqref{eq:flux}. The spectrum has the expected butterfly shape, with gaps opening and closing
+as the flux sweeps from $0$ to $2\pi$. With only $\binom{10}{5} = 252$ states
+the fine structure is coarser than in~\cite{grass2015} (which used larger
+systems), but the main features are there.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.80\textwidth]{../figures/hofstadter_butterfly.pdf}
+  \caption{Energy spectrum of the hard--core boson chain with nearest--neighbor
+    and next--nearest--neighbor hopping as a function of synthetic magnetic flux
+    $\Phi$. Parameters are $L = 10$, $N = 5$, $t_2/t_1 = 0.5$, open boundary
+    conditions.}
+  \label{fig:butterfly}
+\end{figure}
+
+\subsection{Ground state properties vs.\ statistical angle}
+
+Figure~\ref{fig:phase} shows how ground state properties of the
+occupation--dependent anyon--Hubbard model change as the statistical angle
+$\theta$ is varied from $0$ (bosons) to $\pi$ (fermions). The system has
+$L = 8$ sites and $N = 4$ particles with $t_2/t_1 = 0.5$ and open boundary
+conditions. The ground state energy decreases with increasing $\theta$. The
+energy gap has non--monotonic behavior, closing at certain values of $\theta$,
+which probably correspond to phase transitions but I did not investigate this
+further. The entanglement entropy and momentum distribution $n(k)$ interpolate
+smoothly between what you would expect for bosons and fermions. I found these
+plots helpful for getting a feel for what the statistical angle actually
+controls.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.95\textwidth]{../figures/phase_diagram.pdf}
+  \caption{Ground state properties of the anyon--Hubbard model as a function of
+    the statistical angle $\theta$. Top left panel shows the ground state energy,
+    top right panel shows the energy gap, bottom left panel shows the half--chain
+    von Neumann entanglement entropy, and bottom right panel shows the momentum
+    distribution $n(k)$. Parameters are $L = 8$, $N = 4$, $t_2/t_1 = 0.5$,
+    open boundary conditions.}
+  \label{fig:phase}
+\end{figure}
+
+\subsection{Trotter circuit fidelity}
+
+Figure~\ref{fig:circuit} shows the convergence of the Trotter circuit toward
+the exact time evolution for a small $L = 4$ system. The Hamiltonian of
+Eq.~\eqref{eq:grass} with $t_1 = 1$, $t_2 = 0.5$, $\varphi_1 = 0.4$, and
+$\varphi_2 = 0$ is evolved for total time $T = 5.0$ starting from a product
+state. The fidelity between the Trotter--evolved and exactly evolved states
+converges rapidly with the number of Trotter steps. On the log--log plot, the
+infidelity ($1 - F$) decreases roughly as $n^{-2.8}$. The second--order
+Suzuki--Trotter formula predicts a leading error of $\mathcal{O}(n^{-2})$, so
+the steeper slope I observe is probably due to the system being small enough
+that higher--order corrections matter.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.90\textwidth]{../figures/circuit_comparison.pdf}
+  \caption{Convergence of the second--order Suzuki--Trotter decomposition for a
+    $4$--qubit system. Left panel shows fidelity between the Trotterized and
+    exact time--evolved states. Right panel shows the infidelity on a log--log
+    scale with a power--law fit. Parameters are $L = 4$, $t_1 = 1.0$,
+    $t_2 = 0.5$, $\varphi_1 = 0.4$, $\varphi_2 = 0$, $T = 5.0$.}
+  \label{fig:circuit}
+\end{figure}
+
+% ===================================================================
+\section{Discussion and outlook}
+% ===================================================================
+
+This project was a learning exercise, and it has clear limitations. The system
+sizes accessible by exact diagonalization are small (up to $L = 10$ or~$12$ at
+half filling), and the Qiskit circuit comparison was only feasible for $L = 4$
+due to the cost of simulating the full unitary. I also did not attempt to
+compute topological invariants or identify edge states, which are among the
+most interesting results in~\cite{grass2015}. Those would be natural things to
+try next.
+
+That said, I learned more from building this than from any textbook chapter on
+the same material. I now have a concrete sense of how the fractional
+Jordan--Wigner transformation works and why next--nearest--neighbor hopping is
+needed to get nontrivial effects from the statistical angle. Building the
+Hamiltonian from scratch forced me to think carefully about basis enumeration
+and phase conventions (the phase conventions caused the most bugs by far). The
+Qiskit mapping also had a subtlety I did not expect, where extracting a unitary
+from an undecomposed circuit gives the exact matrix exponential rather than the
+Trotterized one. That one took a while to track down.
+
+During the internship, the thing I would most want to understand is how the
+occupation--dependent phases of the anyon--Hubbard model relate to the
+fixed--phase model of~\cite{grass2015}, and whether topological signatures
+(like edge states) survive when the phases become density--dependent. I would
+also like to learn tensor network methods, which could push the calculations
+to larger systems than exact diagonalization can handle.
+
+% ===================================================================
+\bibliographystyle{unsrt}
+\bibliography{refs}
+
+\end{document}

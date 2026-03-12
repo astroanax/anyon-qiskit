@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.serena/
+.requirements/
+*.egg-info/
+dist/
+build/
+report/main.aux
+report/main.bbl
+report/main.blg
+report/main.log
+report/main.out
+figures/figures.zip
